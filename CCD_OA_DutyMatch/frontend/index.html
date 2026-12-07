@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCD OA DutyMatch — NIT Calicut</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Phosphor Icons -->
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            nitcnavy: {
+              950: '#090d29',
+              900: '#141b4d',
+              800: '#1a235a',
+              700: '#222b6b',
+            },
+            nitcgold: {
+              400: '#fde047',
+              500: '#facc15',
+              600: '#eab308',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-slide { animation: fadeSlide 0.22s ease-out forwards; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-800 min-h-screen flex flex-col items-center justify-center p-2 sm:p-6">
+
+  <!-- Mobile App Shell Frame -->
+  <div class="w-full max-w-[440px] bg-[#f4f6fc] rounded-[2.25rem] border-[6px] border-[#141b4d] shadow-2xl overflow-hidden flex flex-col h-[810px] relative">
+
+    <!-- Status Bar + Live FastAPI Connection Pill -->
+    <div class="bg-[#141b4d] text-white px-5 pt-3 pb-2 flex items-center justify-between text-[11px] font-medium select-none">
+      <div class="flex items-center gap-1.5">
+        <span id="api-status-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="api-status-text" class="text-[10px] font-bold text-indigo-200">Connecting API...</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="playHarmonicChime()" title="Test Alert Chime"
+          class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-[#facc15] flex items-center gap-1 transition">
+          <i class="ph-bold ph-speaker-high"></i>
+          <span>Chime</span>
+        </button>
+        <i class="ph-bold ph-wifi-high"></i>
+      </div>
+    </div>
+
+    <!-- App Header -->
+    <header id="app-header" class="bg-[#1a235a] text-white px-5 pt-2.5 pb-4 shadow-md flex-shrink-0 border-b-2 border-[#facc15]">
+      <!-- Rendered dynamically -->
+    </header>
+
+    <!-- Toast Notification Banner -->
+    <div id="toast-banner" class="hidden absolute top-28 left-4 right-4 px-3.5 py-2.5 rounded-xl bg-[#141b4d]/95 text-white border border-[#facc15]/50 text-xs font-medium shadow-xl flex items-center justify-between gap-2 z-40 animate-fade-slide">
+      <div class="flex items-center gap-2">
+        <i class="ph-fill ph-check-circle text-[#facc15] text-base"></i>
+        <span id="toast-message">Ready</span>
+      </div>
+      <button onclick="hideToast()" class="text-indigo-200 hover:text-white"><i class="ph-bold ph-x"></i></button>
+    </div>
+
+    <!-- Main Scrollable Viewport -->
+    <main id="app-body" class="flex-1 overflow-y-auto no-scrollbar p-4 space-y-4">
+      <!-- Rendered dynamically -->
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav id="app-bottom-nav" class="bg-white border-t border-indigo-100 px-2 py-2 flex items-center justify-around flex-shrink-0">
+      <!-- Rendered dynamically -->
+    </nav>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. LIVE FASTAPI CLIENT & APPLICATION STATE
+    // =========================================================================
+    const API_BASE = "http://127.0.0.1:8000";
+
+    const appState = {
+      apiConnected: false,
+      currentUser: null, // { role: 'spoc' | 'pr' | 'admin', id, name, branch, email, phone }
+      activeTab: 'upcoming',
+      users: {
+        admin: {
+          id: 'ADMIN_01',
+          name: 'CCD Coordinator (Admin)',
+          roll_number: 'NITC-CCD-ADMIN',
+          branch: 'Training & Placement (CCD)',
+          email: 'ccd.admin@nitc.ac.in',
+          phone: '+91 94470 11223'
+        },
+        spocs: [],
+        prs: []
+      },
+      duties: [],
+      substituteRequests: []
+    };
+
+    async function apiFetch(path, options = {}) {
+      const response = await fetch(`${API_BASE}${path}`, {
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+        ...options
+      });
+      if (!response.ok) {
+        let detail = `Request failed (${response.status})`;
+        try {
+          const errJson = await response.json();
+          if (errJson.detail) detail = errJson.detail;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+      return response.json();
+    }
+
+    async function bootstrapApp() {
+      try {
+        await apiFetch("/duties/sync-lifecycle", { method: "POST" });
+        const usersData = await apiFetch("/users");
+        appState.users = usersData;
+        appState.apiConnected = true;
+      } catch (err) {
+        appState.apiConnected = false;
+      }
+      updateApiBadge();
+      render();
+    }
+
+    function updateApiBadge() {
+      const dot = document.getElementById("api-status-dot");
+      const text = document.getElementById("api-status-text");
+      if (appState.apiConnected) {
+        dot.className = "w-2 h-2 rounded-full bg-emerald-400";
+        text.textContent = "FastAPI Live";
+      } else {
+        dot.className = "w-2 h-2 rounded-full bg-rose-400";
+        text.textContent = "API Offline (Start uvicorn)";
+      }
+    }
+
+    // =========================================================================
+    // 2. SUSTAINED HARMONIC CHIME & TOAST HELPERS
+    // =========================================================================
+    let audioCtx = null;
+    function playHarmonicChime() {
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+        if (!audioCtx) audioCtx = new AudioContextClass();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+
+        const now = audioCtx.currentTime;
+        [739.99, 932.33, 1108.73, 1661.22].forEach((freq, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now);
+          const peak = idx === 0 ? 0.14 : 0.09;
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(peak, now + 0.12);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.4);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 2.45);
+        });
+      } catch (_) {}
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const banner = document.getElementById("toast-banner");
+      document.getElementById("toast-message").textContent = msg;
+      banner.classList.remove("hidden");
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(hideToast, 3200);
+    }
+
+    function hideToast() {
+      document.getElementById("toast-banner").classList.add("hidden");
+    }
+
+    // =========================================================================
+    // 3. ROLE LOGIN, LOGOUT & WORKSPACE DATA SYNC
+    // =========================================================================
+    async function signInAs(role, userId) {
+      if (role === "admin") {
+        appState.currentUser = { role: "admin", ...appState.users.admin };
+      } else if (role === "spoc") {
+        const spoc = appState.users.spocs.find(s => s.id === userId) || {
+          id: userId || "SPOC_01",
+          name: "Student SPOC",
+          roll_number: userId || "SPOC_01",
+          branch: "CCD"
+        };
+        appState.currentUser = { role: "spoc", ...spoc };
+      } else {
+        const pr = appState.users.prs.find(p => p.id === userId) || {
+          id: userId || "B24PE01_04",
+          name: "Placement Representative",
+          branch: "B.Tech"
+        };
+        appState.currentUser = { role: "pr", ...pr };
+      }
+      appState.activeTab = "upcoming";
+      await refreshUserWorkspaceData();
+      render();
+    }
+
+    function signOut() {
+      appState.currentUser = null;
+      appState.duties = [];
+      appState.substituteRequests = [];
+      render();
+    }
+
+    async function refreshUserWorkspaceData() {
+      if (!appState.apiConnected || !appState.currentUser) return;
+      try {
+        if (appState.currentUser.role === "admin") {
+          appState.duties = await apiFetch("/duties");
+        } else if (appState.currentUser.role === "spoc") {
+          appState.duties = await apiFetch(`/duties?spoc_id=${encodeURIComponent(appState.currentUser.id)}`);
+        } else {
+          appState.duties = await apiFetch(`/duties?pr_id=${encodeURIComponent(appState.currentUser.id)}`);
+          appState.substituteRequests = await apiFetch(
+            `/substitute-requests?pr_id=${encodeURIComponent(appState.currentUser.id)}`
+          );
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function switchTab(tab) {
+      appState.activeTab = tab;
+      render();
+    }
+
+    // =========================================================================
+    // 4. UI RENDERER (LOGIN GATE + ROLE SHELL + PROFILE)
+    // =========================================================================
+    function render() {
+      const header = document.getElementById("app-header");
+      const body = document.getElementById("app-body");
+      const nav = document.getElementById("app-bottom-nav");
+
+      if (!appState.currentUser) {
+        header.innerHTML = `
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-[#facc15] text-[#141b4d] flex items-center justify-center font-extrabold shadow">
+              <i class="ph-bold ph-graduation-cap text-xl"></i>
+            </div>
+            <div>
+              <p class="text-[10px] font-extrabold uppercase tracking-wider text-[#facc15]">NIT Calicut &bull; CCD</p>
+              <h1 class="text-base font-extrabold leading-tight">OA DutyMatch Portal</h1>
+            </div>
+          </div>
+        `;
+
+        const spocOptions = appState.users.spocs.length
+          ? appState.users.spocs.map(s => `<option value="${s.id}">${s.name} (${s.id})</option>`).join("")
+          : `<option value="SPOC_01">SPOC_01 (Default)</option>`;
+
+        const prOptions = appState.users.prs.length
+          ? appState.users.prs.map(p => `<option value="${p.id}">${p.name} (${p.id})</option>`).join("")
+          : `<option value="B24PE01_04">B24PE01_04 (Default)</option>`;
+
+        body.innerHTML = `
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-indigo-100 space-y-2 animate-fade-slide">
+            <h2 class="text-sm font-extrabold text-[#141b4d]">Select Your Portal Role</h2>
+            <p class="text-xs text-slate-500">Sign in to manage Online Assessment duties, live attendance, and NITC Duty Leave records.</p>
+          </div>
+
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-indigo-100 space-y-3 animate-fade-slide">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-[#1a235a] text-[#facc15] flex items-center justify-center">
+                <i class="ph-bold ph-user-gear text-lg"></i>
+              </div>
+              <div>
+                <h3 class="text-sm font-extrabold text-[#141b4d]">1. Student SPOC Login</h3>
+                <p class="text-[11px] text-slate-500">Create OAs, assign Available PRs &amp; mark attendance</p>
+              </div>
+            </div>
+            <select id="login-spoc-select" class="w-full px-3 py-2 rounded-xl border border-indigo-200 text-xs font-bold text-[#141b4d] bg-indigo-50/40">
+              ${spocOptions}
+            </select>
+            <button onclick="signInAs('spoc', document.getElementById('login-spoc-select').value)"
+              class="w-full py-2.5 rounded-xl bg-[#1a235a] hover:bg-[#141b4d] text-[#facc15] text-xs font-extrabold transition shadow-sm">
+              Continue as SPOC &rarr;
+            </button>
+          </div>
+
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-indigo-100 space-y-3 animate-fade-slide">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-[#facc15] text-[#141b4d] flex items-center justify-center">
+                <i class="ph-bold ph-student text-lg"></i>
+              </div>
+              <div>
+                <h3 class="text-sm font-extrabold text-[#141b4d]">2. Placement Representative (PR)</h3>
+                <p class="text-[11px] text-slate-500">Accept duties, request substitutes &amp; download Duty Leave</p>
+              </div>
+            </div>
+            <select id="login-pr-select" class="w-full px-3 py-2 rounded-xl border border-indigo-200 text-xs font-bold text-[#141b4d] bg-indigo-50/40">
+              ${prOptions}
+            </select>
+            <button onclick="signInAs('pr', document.getElementById('login-pr-select').value)"
+              class="w-full py-2.5 rounded-xl bg-[#facc15] hover:bg-[#fde047] text-[#141b4d] text-xs font-extrabold transition shadow-sm">
+              Continue as PR &rarr;
+            </button>
+          </div>
+
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-indigo-100 flex items-center justify-between gap-3 animate-fade-slide">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-[#141b4d] text-[#facc15] flex items-center justify-center">
+                <i class="ph-bold ph-shield-star text-lg"></i>
+              </div>
+              <div>
+                <h3 class="text-xs font-extrabold text-[#141b4d]">3. CCD Admin (App Owner)</h3>
+                <p class="text-[11px] text-slate-500">Schedule editor &amp; Dept-wise PDFs</p>
+              </div>
+            </div>
+            <button onclick="signInAs('admin', 'ADMIN_01')"
+              class="px-3.5 py-2 rounded-xl bg-[#141b4d] hover:bg-[#1a235a] text-[#facc15] text-xs font-extrabold transition">
+              Admin &rarr;
+            </button>
+          </div>
+        `;
+
+        nav.innerHTML = `
+          <span class="text-[11px] font-semibold text-slate-400 py-1">National Institute of Technology Calicut &bull; CCD</span>
+        `;
+        return;
+      }
+
+      const user = appState.currentUser;
+      const roleLabel = user.role === "admin" ? "NITC Admin Portal" : user.role === "spoc" ? "NITC SPOC Portal" : "NITC PR Duty Portal";
+      header.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[10px] uppercase tracking-wider text-[#facc15] font-extrabold">${roleLabel}</p>
+            <h2 class="text-base font-extrabold leading-tight truncate">${user.name}</h2>
+          </div>
+          <button onclick="signOut()"
+            class="px-2.5 py-1.5 rounded-xl bg-[#141b4d] hover:bg-[#090d29] text-indigo-100 text-[11px] font-bold border border-indigo-400/30 flex items-center gap-1 transition">
+            <i class="ph-bold ph-sign-out"></i>
+            <span>Switch</span>
+          </button>
+        </div>
+      `;
+
+      if (appState.activeTab === "profile") {
+        body.innerHTML = `
+          <div class="bg-white rounded-2xl p-5 shadow-sm border border-indigo-100 space-y-3 animate-fade-slide">
+            <div class="flex items-center gap-3 pb-3 border-b border-slate-100">
+              <div class="w-12 h-12 rounded-2xl bg-[#1a235a] text-[#facc15] flex items-center justify-center font-extrabold text-lg">
+                ${(user.name || "U").slice(0, 2).toUpperCase()}
+              </div>
+              <div>
+                <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#facc15] text-[#141b4d]">${user.role.toUpperCase()}</span>
+                <h3 class="text-sm font-extrabold text-[#141b4d] mt-1">${user.name}</h3>
+                <p class="text-xs font-mono text-slate-500">${user.id}</p>
+              </div>
+            </div>
+            <div class="space-y-2 text-xs">
+              <div class="flex justify-between py-1 border-b border-slate-100">
+                <span class="text-slate-400 font-semibold">Department</span>
+                <span class="font-bold text-slate-800">${user.branch || "CCD"}</span>
+              </div>
+              <div class="flex justify-between py-1 border-b border-slate-100">
+                <span class="text-slate-400 font-semibold">Email</span>
+                <span class="font-semibold text-slate-800">${user.email || "Not set"}</span>
+              </div>
+              <div class="flex justify-between py-1">
+                <span class="text-slate-400 font-semibold">Phone</span>
+                <span class="font-semibold text-slate-800">${user.phone || "Not set"}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-indigo-100 space-y-2 animate-fade-slide">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-[#1a235a]">${appState.activeTab} View</span>
+              <span class="text-[11px] font-bold text-slate-500">${appState.duties.length} records loaded</span>
+            </div>
+            <p class="text-xs text-slate-500">
+              Connected to <code class="bg-indigo-50 px-1.5 py-0.5 rounded text-[#1a235a] font-mono">${API_BASE}</code>. Ready for Milestone 2 (SPOC Event &amp; Priority List views).
+            </p>
+          </div>
+        `;
+      }
+
+      const tabs = user.role === "admin"
+        ? [
+            { id: "upcoming", icon: "ph-calendar-blank", label: "Upcoming" },
+            { id: "history", icon: "ph-clock-counter-clockwise", label: "History" },
+            { id: "admin_hub", icon: "ph-sliders-horizontal", label: "Admin Hub" },
+            { id: "profile", icon: "ph-user-circle", label: "Profile" }
+          ]
+        : [
+            { id: "upcoming", icon: "ph-calendar-blank", label: "Upcoming" },
+            { id: "history", icon: "ph-clock-counter-clockwise", label: "History" },
+            { id: "profile", icon: "ph-user-circle", label: "Profile" }
+          ];
+
+      nav.innerHTML = tabs.map(t => `
+        <button onclick="switchTab('${t.id}')"
+          class="flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl ${appState.activeTab === t.id ? "text-[#1a235a] font-extrabold" : "text-slate-400"}">
+          <i class="ph-bold ${t.icon} text-lg"></i>
+          <span class="text-[10px]">${t.label}</span>
+        </button>
+      `).join("");
+    }
+
+    bootstrapApp();
+  </script>
+</body>
+</html>
